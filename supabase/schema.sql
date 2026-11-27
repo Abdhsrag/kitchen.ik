@@ -1,0 +1,20 @@
+-- Run once in a new Supabase project using the SQL editor.
+create extension if not exists pgcrypto;
+create table public.admins (user_id uuid primary key references auth.users(id) on delete cascade);
+create table public.products (id uuid primary key default gen_random_uuid(), name text not null check (char_length(name) between 1 and 150), description text not null default '', price numeric(12,2) not null check (price >= 0), image_url text not null default '', active boolean not null default true, created_at timestamptz not null default now());
+create function public.is_admin() returns boolean language sql stable security invoker set search_path = '' as $$ select exists(select 1 from public.admins where user_id = (select auth.uid())) $$;
+revoke all on function public.is_admin() from public;
+grant execute on function public.is_admin() to authenticated;
+alter table public.admins enable row level security;
+alter table public.products enable row level security;
+create policy "Read own admin status" on public.admins for select to authenticated using (user_id = (select auth.uid()));
+create policy "Public read active products" on public.products for select to anon, authenticated using (active);
+create policy "Admins manage products" on public.products for all to authenticated using ((select public.is_admin())) with check ((select public.is_admin()));
+grant select on public.products to anon, authenticated;
+grant select on public.admins to authenticated;
+grant insert, update, delete on public.products to authenticated;
+insert into storage.buckets (id,name,public,file_size_limit,allowed_mime_types) values ('products','products',true,5242880,array['image/jpeg','image/png','image/webp','image/gif']);
+create policy "Product images are public" on storage.objects for select to anon, authenticated using (bucket_id = 'products');
+create policy "Admins upload product images" on storage.objects for insert to authenticated with check (bucket_id = 'products' and (select public.is_admin()));
+create policy "Admins update product images" on storage.objects for update to authenticated using (bucket_id = 'products' and (select public.is_admin())) with check (bucket_id = 'products' and (select public.is_admin()));
+create policy "Admins delete product images" on storage.objects for delete to authenticated using (bucket_id = 'products' and (select public.is_admin()));
